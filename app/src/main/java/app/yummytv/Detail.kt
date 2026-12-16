@@ -76,13 +76,45 @@ fun DetailScreen(
     loggedIn: Boolean,
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
-    onPlay: (Screen.Player) -> Unit
+    onPlay: (Screen.Player) -> Unit,
+    onGenre: (Int) -> Unit = {}
 ) {
     val (st, retry) = rememberLoad(url) {
         Cache.details.get(url)
             ?: Cache.details.put(url, Net.api.anime(url).response ?: error("Пустой ответ сервера"))
     }
-    LoadView(st, retry) { a -> DetailContent(a, loggedIn, onBack, onOpen, onPlay) }
+    LoadView(st, retry) { a -> DetailContent(a, loggedIn, onBack, onOpen, onPlay, onGenre) }
+}
+
+/** «Следующая серия (N): через 3 дн. 4 ч. · 20 дек, 18:30» — только пока серия ещё не вышла */
+private fun nextEpisodeText(e: Episodes?): String? {
+    val next = e?.next_date ?: return null
+    val now = System.currentTimeMillis() / 1000
+    if (next <= now) return null
+    val diff = next - now
+    val d = diff / 86400
+    val h = diff % 86400 / 3600
+    val m = diff % 3600 / 60
+    val left = buildList {
+        if (d > 0) add("$d дн.")
+        if (h > 0) add("$h ч.")
+        if (d == 0L && m > 0) add("$m мин.")
+    }.joinToString(" ").ifEmpty { "меньше минуты" }
+    val date = java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale("ru"))
+        .format(java.util.Date(next * 1000))
+    val n = e?.aired?.let { " (${it + 1})" }.orEmpty()
+    return "Следующая серия$n: через $left · $date"
+}
+
+@Composable
+private fun GenreChip(text: String, onClick: () -> Unit) {
+    FocusBox(onClick = onClick, shape = RoundedCornerShape(50)) { focused ->
+        Box(
+            Modifier.background(if (focused) GlassHi else Glass).padding(horizontal = 14.dp, vertical = 7.dp)
+        ) {
+            Text(text, color = Color.White, fontSize = 13.sp, maxLines = 1)
+        }
+    }
 }
 
 @Composable
@@ -112,7 +144,8 @@ private fun DetailContent(
     loggedIn: Boolean,
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
-    onPlay: (Screen.Player) -> Unit
+    onPlay: (Screen.Player) -> Unit,
+    onGenre: (Int) -> Unit
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -179,6 +212,7 @@ private fun DetailContent(
         if (loggedIn) {
             try {
                 myList = Net.api.myList(a.anime_id).response?.list
+                MyLists.set(a.anime_id, myList)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -276,6 +310,9 @@ private fun DetailContent(
                         )
                         a.rating.ratingValue()?.takeIf { it > 0.0 }
                             ?.let { RatingBadge(it, Modifier.align(Alignment.TopStart).padding(8.dp)) }
+                        (myList ?: MyLists.of(a.anime_id))?.let {
+                            ListBadge(it, Modifier.align(Alignment.TopEnd).padding(8.dp), size = 32.dp)
+                        }
                     }
                 }
                 val infoContent: @Composable () -> Unit = {
@@ -302,6 +339,20 @@ private fun DetailContent(
                                     else -> TextDim
                                 }
                                 Chip(it, color = c, bg = c.copy(alpha = 0.16f))
+                            }
+                        }
+                        nextEpisodeText(a.episodes)?.let { t ->
+                            Chip(t, color = Accent, bg = Accent.copy(alpha = 0.16f))
+                        }
+                        val genreRefs = a.genres.orEmpty().filter { it.id != null && !it.title.isNullOrBlank() }
+                        if (genreRefs.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                genreRefs.forEach { g ->
+                                    GenreChip(g.title.orEmpty()) { onGenre(g.id!!.toInt()) }
+                                }
                             }
                         }
                         Text(
@@ -454,10 +505,12 @@ private fun DetailContent(
                         val (id, name) = ListNames[i]
                         Net.api.setList(a.anime_id, SetListBody(id, System.currentTimeMillis() / 1000))
                         myList = id
+                        MyLists.set(a.anime_id, id)
                         Toast.makeText(ctx, "Список: $name", Toast.LENGTH_SHORT).show()
                     } else {
                         Net.api.removeFromList(a.anime_id)
                         myList = null
+                        MyLists.set(a.anime_id, null)
                         Toast.makeText(ctx, "Убрано из списков", Toast.LENGTH_SHORT).show()
                     }
                     Cache.lists.clear()

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,6 +79,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.nativeKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.WindowInsets
@@ -128,6 +132,7 @@ fun String?.fixUrl(): String? {
 }
 
 data class CardData(
+    val animeId: Long = 0L,
     val title: String,
     val subtitle: String?,
     val poster: String?,
@@ -143,6 +148,7 @@ data class CardData(
 )
 
 fun AnimeCard.toCard(rank: Int? = null) = CardData(
+    animeId = anime_id,
     title = title ?: "—",
     subtitle = listOfNotNull(type?.name, year?.toString()).joinToString(" · ").ifEmpty { null },
     poster = poster?.medium.fixUrl(),
@@ -157,6 +163,7 @@ fun AnimeCard.toCard(rank: Int? = null) = CardData(
 )
 
 fun ViewingItem.toCard(pos: Int) = CardData(
+    animeId = anime_id,
     title = "$pos. ${title ?: "—"}",
     subtitle = listOfNotNull(type?.name, year?.toString(), data?.text?.takeIf { it.isNotBlank() })
         .joinToString(" · ").ifEmpty { null },
@@ -221,14 +228,30 @@ fun <T> LoadView(
 
 // ---------- элементы, управляемые пультом ----------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FocusBox(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     shape: Shape = RoundedCornerShape(14.dp),
+    onLongClick: (() -> Unit)? = null,
     content: @Composable (Boolean) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val held = remember { booleanArrayOf(false) }
+    // долгое нажатие: палец на экране, удержание «ОК» на пульте или кнопка «Меню»
+    val longKeys = if (onLongClick == null) Modifier else Modifier.onPreviewKeyEvent { e ->
+        val k = e.key
+        val ok = k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter
+        when {
+            k == Key.Menu && e.type == KeyEventType.KeyDown -> { onLongClick(); true }
+            ok && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.isLongPress -> { held[0] = true; onLongClick(); true }
+            ok && e.type == KeyEventType.KeyUp && held[0] -> { held[0] = false; true }
+            else -> false
+        }
+    }
+    val clickMod = if (onLongClick == null) Modifier.clickable(onClick = onClick)
+    else Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
         animationSpec = tween(160),
@@ -237,13 +260,14 @@ fun FocusBox(
     Box(
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
+            .then(longKeys)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .then(if (focused) Modifier.border(3.dp, AccentBrush, shape) else Modifier)
             .clip(shape)
-            .clickable(onClick = onClick)
+            .then(clickMod)
     ) {
         content(focused)
     }
@@ -299,13 +323,20 @@ fun AccentButton(text: String, modifier: Modifier = Modifier, icon: ImageVector?
 
 /** Кнопка-иконка (шестерёнка, «назад» и т.п.) */
 @Composable
-fun IconTvButton(icon: ImageVector, desc: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun IconTvButton(
+    icon: ImageVector,
+    desc: String,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 24.dp,
+    pad: Dp = 12.dp,
+    onClick: () -> Unit
+) {
     FocusBox(modifier = modifier, onClick = onClick, shape = RoundedCornerShape(50)) { focused ->
         Box(
-            Modifier.background(if (focused) GlassHi else Glass).padding(12.dp),
+            Modifier.background(if (focused) GlassHi else Glass).padding(pad),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = desc, tint = Color.White, modifier = Modifier.size(24.dp))
+            Icon(icon, contentDescription = desc, tint = Color.White, modifier = Modifier.size(iconSize))
         }
     }
 }
@@ -364,7 +395,12 @@ fun Modifier.peekOnFocus(peekX: Dp = 0.dp, peekY: Dp = 0.dp): Modifier {
 }
 
 @Composable
-fun PosterCard(item: CardData, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun PosterCard(
+    item: CardData,
+    modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
     val setBackdrop = LocalBackdrop.current
     Column(
         modifier
@@ -374,7 +410,8 @@ fun PosterCard(item: CardData, modifier: Modifier = Modifier, onClick: () -> Uni
         FocusBox(
             modifier = Modifier.fillMaxWidth().aspectRatio(0.68f),
             onClick = onClick,
-            shape = RoundedCornerShape(18.dp)
+            shape = RoundedCornerShape(18.dp),
+            onLongClick = onLongPress
         ) {
             Box(Modifier.fillMaxSize().background(Panel)) {
                 AsyncImage(
@@ -405,7 +442,18 @@ fun PosterCard(item: CardData, modifier: Modifier = Modifier, onClick: () -> Uni
                     }
                 }
                 item.rating?.let { RatingBadge(it, Modifier.align(Alignment.TopStart).padding(8.dp)) }
-                item.rank?.let { RankBadge(it, Modifier.align(Alignment.TopEnd).padding(8.dp)) }
+                // правый верхний угол: место в топе и значок «просмотрено» / «в планах»
+                val listId = MyLists.of(item.animeId)
+                if (item.rank != null || listId != null) {
+                    Column(
+                        Modifier.align(Alignment.TopEnd).padding(8.dp),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        item.rank?.let { RankBadge(it) }
+                        listId?.let { ListBadge(it) }
+                    }
+                }
                 if (p != null) {
                     Box(
                         Modifier

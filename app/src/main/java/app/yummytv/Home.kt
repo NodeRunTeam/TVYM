@@ -82,6 +82,7 @@ object Cache {
         home.remove("recommends")
         lists.clear()
         details.clear()
+        MyLists.clear()
     }
 }
 
@@ -155,18 +156,18 @@ suspend fun loadSimilar(animeId: Long, exclude: Set<String>): List<CardData> {
     return all.filter { it.url !in exclude }
 }
 
-/** Анонсы: сначала блок announcements из ленты сайта, если пусто — каталог со статусом «анонс» */
+/**
+ * Анонсы: каталог со статусом «анонс», новые добавления на сайт — первыми.
+ * Порядок стабильный (по id аниме на сайте), не меняется при обновлении страницы.
+ */
 suspend fun loadAnnouncements(): List<CardData> {
-    val fromFeed = try {
-        Net.api.feed().response?.announcements.orEmpty()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Throwable) {
-        emptyList()
-    }
-    val list = fromFeed.ifEmpty {
-        Net.api.animeList(sort = "views", sortForward = false, status = "announcement", limit = 30).response.orEmpty()
-    }
+    suspend fun fetch(status: String): List<AnimeCard> =
+        loadSorted("announce-newest", ascending = false, value = { it.anime_id.toDouble() }) { fwd ->
+            Net.api.animeList(sort = "id", sortForward = fwd, status = status, limit = 30).response.orEmpty()
+        }
+
+    var list = fetch("announcement")
+    if (list.isEmpty()) list = fetch("announce") // в swagger встречаются оба варианта
     return list.map { it.toCard() }
 }
 
@@ -185,6 +186,7 @@ suspend fun loadWatching(): List<CardData> {
             else -> null
         }
         return CardData(
+            animeId = anime_id,
             title = title ?: "—",
             subtitle = sub,
             poster = poster?.medium.fixUrl(),
@@ -206,7 +208,10 @@ suspend fun loadWatching(): List<CardData> {
         Cache.noteServerLast(w.anime_id, w.ep_title.orEmpty(), (w.date ?: 0.0).toLong(), w.video_id)
     }
     Watched.addAll(list.map { it.video_id }.filter { it != 0L })
-    return list.map { it.toCard() }
+    // то, что пользователь убрал из «Продолжить просмотр», не показываем, пока он не досмотрит дальше
+    return list
+        .filter { (it.date ?: 0.0).toLong() > Watched.hiddenAt(it.anime_id) }
+        .map { it.toCard() }
 }
 
 // ---------- экран ----------
@@ -216,7 +221,8 @@ fun CardRow(
     title: String,
     state: Load<List<CardData>>,
     retry: () -> Unit,
-    onOpen: (String) -> Unit
+    onOpen: (String) -> Unit,
+    onLongPress: ((CardData) -> Unit)? = null
 ) {
     Column {
         SectionTitle(title, Modifier.padding(start = hPad()))
@@ -235,7 +241,11 @@ fun CardRow(
                 contentPadding = PaddingValues(start = hPad(), end = hPad(), top = 16.dp, bottom = 20.dp)
             ) {
                 items(state.v) { c ->
-                    PosterCard(c, Modifier.width(cardW())) { onOpen(c.url) }
+                    PosterCard(
+                        c,
+                        Modifier.width(cardW()),
+                        onLongPress = onLongPress?.let { f -> { f(c) } }
+                    ) { onOpen(c.url) }
                 }
             }
         }
@@ -262,6 +272,12 @@ fun HomeScreen(
     }
     val seasonTitle = "Аниме ${currentSeason().second} сезона"
 
+    // «Продолжить просмотр»: долгое нажатие на карточку — убрать из списка
+    val removed = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    var removeTarget by remember { androidx.compose.runtime.mutableStateOf<CardData?>(null) }
+    val watchingShown: Load<List<CardData>> =
+        if (watching is Load.Ok) Load.Ok(watching.v.filter { it.url !in removed }) else watching
+
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
@@ -269,9 +285,11 @@ fun HomeScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         // Блок «Продолжить просмотр» скрываем, если смотреть нечего (например, гость)
-        val emptyWatching = watching is Load.Ok && watching.v.isEmpty()
+        val emptyWatching = watchingShown is Load.Ok && watchingShown.v.isEmpty()
         if (!emptyWatching) {
-            item { CardRow("Продолжить просмотр", watching, retryWatching, onOpen) }
+            item {
+                CardRow("Продолжить просмотр", watchingShown, retryWatching, onOpen) { removeTarget = it }
+            }
         }
         item { CardRow(seasonTitle, season, retrySeason, onOpen) }
         // Анонсы: при ошибке или пустом списке блок скрываем
@@ -287,5 +305,20 @@ fun HomeScreen(
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+
+    removeTarget?.let { t ->
+        SideSheet(
+            title = t.title,
+            items = listOf(SheetItem("Убрать из «Продолжить просмотр»"), SheetItem("Отмена")),
+            onDismiss = { removeTarget = null }
+        ) { i ->
+            if (i == 0) {
+                Watched.hideWatching(t.animeId)
+                removed.add(t.url)
+                Cache.home.remove("watching")
+            }
+            removeTarget = null
+        }
     }
 }

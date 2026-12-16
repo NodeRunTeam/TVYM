@@ -159,6 +159,16 @@ private object CatalogMemory {
     var sortIdx by mutableIntStateOf(0)
 }
 
+/** Переход из страницы аниме: каталог, отфильтрованный по одному жанру */
+fun openCatalogWithGenre(id: Int) {
+    CatalogMemory.q = ""
+    CatalogMemory.submitted = ""
+    CatalogMemory.selected = setOf(id)
+    CatalogMemory.applied = setOf(id)
+    CatalogMemory.year = null
+    CatalogMemory.sortIdx = 0
+}
+
 @Composable
 fun PagedGrid(
     key: Any?,

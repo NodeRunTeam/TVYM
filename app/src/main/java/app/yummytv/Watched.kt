@@ -79,6 +79,27 @@ object Watched {
             .apply()
     }
 
+    /** «Убрать из Продолжить просмотр»: скрываем аниме, пока его не досмотрят дальше */
+    fun hideWatching(animeId: Long) {
+        if (animeId == 0L) return
+        sp.edit().putLong("hide_$animeId", System.currentTimeMillis() / 1000).apply()
+    }
+
+    fun hiddenAt(animeId: Long): Long = sp.getLong("hide_$animeId", 0L)
+
+    /** Секунда, на которой остановились в серии (0 — не сохранено) */
+    fun pos(videoId: Long): Int = if (videoId == 0L) 0 else sp.getInt("pos_$videoId", 0)
+
+    fun setPos(videoId: Long, sec: Int) {
+        if (videoId == 0L) return
+        sp.edit().putInt("pos_$videoId", sec).apply()
+    }
+
+    fun clearPos(videoId: Long) {
+        if (videoId == 0L || !sp.contains("pos_$videoId")) return
+        sp.edit().remove("pos_$videoId").apply()
+    }
+
     fun choice(animeId: Long): Pair<String?, String?> =
         sp.getString("p_$animeId", null) to sp.getString("d_$animeId", null)
 

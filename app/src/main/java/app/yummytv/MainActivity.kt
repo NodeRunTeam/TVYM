@@ -235,6 +235,18 @@ fun App() {
         if (loggedIn) importWatchHistory()
     }
 
+    // какие аниме у пользователя «Просмотрено» / «В планах» — для значков на постерах
+    LaunchedEffect(loggedIn) {
+        if (loggedIn) {
+            try {
+                MyLists.refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+            }
+        }
+    }
+
     val onRandom: () -> Unit = {
         if (!randomBusy) {
             randomBusy = true
@@ -307,7 +319,12 @@ fun App() {
                                 loggedIn = loggedIn,
                                 onBack = { stack.removeAt(stack.lastIndex) },
                                 onOpen = { stack.add(Screen.Detail(it)) },
-                                onPlay = { p -> stack.add(p) }
+                                onPlay = { p -> stack.add(p) },
+                                onGenre = { id ->
+                                    openCatalogWithGenre(id)
+                                    stack.clear()
+                                    tab = Tab.Catalog
+                                }
                             )
                         }
                         is Screen.Player -> PlayerScreen(top, loggedIn) {

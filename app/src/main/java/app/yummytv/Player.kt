@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -31,6 +32,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -124,6 +126,55 @@ class PlayerLayout(context: Context, private val customControls: Boolean) : Fram
     private var activityWindow: Window? = null
     private var origCallback: Window.Callback? = null
 
+    // ---------- запоминание места, где остановились (Kodik) ----------
+
+    private var trackId = 0L
+    private var resumeFrom = 0
+    @Volatile private var reached = true
+    @Volatile private var curPos = -1
+    @Volatile private var curDur = 0
+    @Volatile private var lastSaved = 0L
+
+    /** Сюда страница с плеером присылает время воспроизведения (события Kodik через postMessage) */
+    inner class ProgressBridge {
+        @JavascriptInterface
+        fun time(sec: Double) {
+            if (trackId == 0L || sec.isNaN() || sec < 0) return
+            // пока плеер не доехал до сохранённого места, не затираем его нулями с начала серии
+            if (!reached) {
+                if (resumeFrom > 0 && sec < resumeFrom - 10) return
+                reached = true
+            }
+            curPos = sec.toInt()
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastSaved >= 5000L) {
+                lastSaved = now
+                savePos()
+            }
+        }
+
+        @JavascriptInterface
+        fun duration(sec: Double) {
+            if (!sec.isNaN() && sec > 0) curDur = sec.toInt()
+        }
+    }
+
+    private fun savePos() {
+        val id = trackId
+        val p = curPos
+        if (id == 0L || p < 0) return
+        val d = curDur
+        // серия почти досмотрена — в следующий раз начнём сначала
+        if (d > 0 && p >= d - 90) Watched.clearPos(id) else Watched.setPos(id, p)
+    }
+
+    private fun fmtTime(sec: Int): String {
+        val h = sec / 3600
+        val m = sec % 3600 / 60
+        val s = sec % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    }
+
     private val chrome = object : WebChromeClient() {
         override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
             if (customView != null) {
@@ -164,6 +215,7 @@ class PlayerLayout(context: Context, private val customControls: Boolean) : Fram
         web.isFocusableInTouchMode = true
         web.webViewClient = WebViewClient()
         web.webChromeClient = chrome
+        web.addJavascriptInterface(ProgressBridge(), "YTV")
 
         cursor.visibility = View.GONE
         if (customControls) addView(cursor, matchParent())
@@ -215,6 +267,7 @@ class PlayerLayout(context: Context, private val customControls: Boolean) : Fram
     }
 
     override fun onDetachedFromWindow() {
+        savePos()
         headset?.release()
         headset = null
         val w = activityWindow
@@ -225,12 +278,44 @@ class PlayerLayout(context: Context, private val customControls: Boolean) : Fram
         super.onDetachedFromWindow()
     }
 
-    fun load(url: String) {
+    fun load(url: String, videoId: Long = 0L) {
+        // сохраняем место в серии, которую закрываем
+        savePos()
+        trackId = videoId
+        curPos = -1
+        curDur = 0
+        lastSaved = SystemClock.elapsedRealtime()
+
+        // Kodik: продолжаем с места, где остановились (если там больше 15 секунд)
+        val saved = if (customControls) Watched.pos(videoId) else 0
+        resumeFrom = if (saved >= 15) saved else 0
+        reached = resumeFrom == 0
+
+        var link = url
+        if (resumeFrom > 0) {
+            link += (if (link.contains('?')) "&" else "?") + "start_from=" + resumeFrom
+            Toast.makeText(context, "Продолжаем с " + fmtTime(resumeFrom), Toast.LENGTH_SHORT).show()
+        }
+
         // Открываем плеер внутри страницы с адресом сайта — так, как это делает сам сайт
-        val safe = url.replace("\"", "%22")
+        val safe = link.replace("\"", "%22")
+        val script = "<script>" +
+            "var START=" + resumeFrom + ",sought=false;" +
+            "function seekTo(s){var f=document.querySelector('iframe');" +
+            "if(f&&f.contentWindow)f.contentWindow.postMessage({key:'kodik_player_api',value:{method:'seek',seconds:s}},'*');}" +
+            "window.addEventListener('message',function(e){" +
+            "var d=e.data;if(typeof d==='string'){try{d=JSON.parse(d)}catch(x){return}}" +
+            "if(!d||!d.key)return;" +
+            "if(d.key==='kodik_player_time_update'){var v=Number(d.value);if(isNaN(v))return;" +
+            // если start_from не сработал — перематываем сами (один раз)
+            "if(START>0&&!sought){sought=true;if(v<START-5)seekTo(START);}" +
+            "window.YTV&&YTV.time(v);}" +
+            "else if(d.key==='kodik_player_duration_update'){var x=Number(d.value);if(!isNaN(x))window.YTV&&YTV.duration(x);}" +
+            "});</script>"
         val html = "<!DOCTYPE html><html><head>" +
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
             "<style>html,body{margin:0;height:100%;background:#000}iframe{border:0;width:100%;height:100%}</style>" +
+            script +
             "</head><body><iframe src=\"$safe\" allow=\"autoplay; fullscreen; encrypted-media\" allowfullscreen></iframe></body></html>"
         web.loadDataWithBaseURL(Config.SITE + "/", html, "text/html", "UTF-8", null)
         web.requestFocus()
@@ -294,9 +379,21 @@ class PlayerLayout(context: Context, private val customControls: Boolean) : Fram
 
     /** Перемотка примерно на 90 секунд (9 нажатий «вправо» по 10 сек) */
     private fun skip90() {
+        // Kodik: просим плеер перемотать сам (кнопки «вправо» на телевизоре до него не доходят)
+        if (jumpBy(90)) return
         for (i in 0 until 9) {
             postDelayed({ sendKey(KeyEvent.KEYCODE_DPAD_RIGHT) }, i * 90L)
         }
+    }
+
+    /** Перемотка Kodik на [delta] секунд через его API; false — если время ещё неизвестно */
+    private fun jumpBy(delta: Int): Boolean {
+        if (!customControls || curPos < 0) return false
+        var target = (curPos + delta).coerceAtLeast(0)
+        if (curDur > 0) target = minOf(target, curDur - 1)
+        curPos = target
+        web.evaluateJavascript("seekTo(" + target + ")", null)
+        return true
     }
 
     /** Название для экрана блокировки и дисплея наушников/авто */
@@ -311,6 +408,7 @@ class PlayerLayout(context: Context, private val customControls: Boolean) : Fram
 
     /** Перемотка примерно на 30 секунд (3 нажатия «вправо/влево» по 10 сек) */
     private fun seekBy(dir: Int) {
+        if (jumpBy(30 * dir)) return
         val code = if (dir > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
         for (i in 0 until 3) postDelayed({ sendKey(code) }, i * 90L)
     }
@@ -451,6 +549,7 @@ class PlayerLayout(context: Context, private val customControls: Boolean) : Fram
     }
 
     fun destroyWeb() {
+        savePos()
         web.stopLoading()
         removeAllViews()
         web.destroy()
@@ -503,7 +602,7 @@ fun PlayerScreen(req: Screen.Player, loggedIn: Boolean, onClose: () -> Unit) {
             Watched.add(v.video_id)
             Cache.noteServerLast(req.animeId, v.number.orEmpty(), System.currentTimeMillis() / 1000, v.video_id)
             if (loggedIn) appScope.launch { syncWatched(v.video_id, v.duration) }
-            layout?.load(link)
+            layout?.load(link, v.video_id)
         }
     }
 
@@ -538,28 +637,52 @@ fun PlayerScreen(req: Screen.Player, loggedIn: Boolean, onClose: () -> Unit) {
                         controls = true
                         touchTick++
                     }
-                    it.load(req.url)
+                    it.load(req.url, req.videoId)
                     layout = it
                 }
             },
             onRelease = { it.destroyWeb() }
         )
         if (phone && controls) {
-            // у пульта есть кнопки, у телефона — свои, полупрозрачные, у левого края
-            Column(
-                Modifier.align(Alignment.CenterStart).padding(start = 10.dp).alpha(0.65f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            // у пульта есть кнопки, у телефона — свои, полупрозрачные:
+            // «назад» слева сверху, список серий справа сверху,
+            // «предыдущая/следующая» по центру, но по бокам от кнопки play самого плеера
+            IconTvButton(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                "Назад",
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 10.dp).alpha(0.7f),
+                iconSize = 32.dp,
+                pad = 14.dp
             ) {
-                IconTvButton(Icons.AutoMirrored.Filled.ArrowBack, "Назад") {
-                    if (layout?.exitFullscreen() != true) onClose()
-                }
-                if (req.episodes.isNotEmpty()) {
-                    IconTvButton(Icons.Default.Menu, "Серии") { showEps = true }
-                    IconTvButton(Icons.Default.KeyboardArrowLeft, "Предыдущая серия") {
+                if (layout?.exitFullscreen() != true) onClose()
+            }
+            if (req.episodes.isNotEmpty()) {
+                IconTvButton(
+                    Icons.Default.Menu,
+                    "Серии",
+                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 10.dp, top = 10.dp).alpha(0.7f),
+                    iconSize = 32.dp,
+                    pad = 14.dp
+                ) { showEps = true }
+                Row(
+                    Modifier.align(Alignment.Center).alpha(0.7f),
+                    horizontalArrangement = Arrangement.spacedBy(150.dp)
+                ) {
+                    IconTvButton(
+                        Icons.Default.KeyboardArrowLeft,
+                        "Предыдущая серия",
+                        iconSize = 36.dp,
+                        pad = 14.dp
+                    ) {
                         touchTick++
                         step(-1)
                     }
-                    IconTvButton(Icons.Default.KeyboardArrowRight, "Следующая серия") {
+                    IconTvButton(
+                        Icons.Default.KeyboardArrowRight,
+                        "Следующая серия",
+                        iconSize = 36.dp,
+                        pad = 14.dp
+                    ) {
                         touchTick++
                         step(1)
                     }

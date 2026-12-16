@@ -34,7 +34,14 @@ data class AnimeCard(
     val date: Long? = null
 )
 
-data class Episodes(val aired: Int? = null, val count: Int? = null)
+data class Episodes(
+    val aired: Int? = null,
+    val count: Int? = null,
+    val next_date: Long? = null,
+    val prev_date: Long? = null
+)
+
+data class GenreRef(val id: Double? = null, val title: String? = null)
 
 data class ScheduleItem(
     val anime_id: Long = 0,
@@ -111,7 +118,9 @@ data class AnimeDetail(
     val type: TypeInfo? = null,
     val rating: JsonElement? = null,
     val videos: List<VideoItem>? = null,
-    val viewing_order: List<ViewingItem>? = null
+    val viewing_order: List<ViewingItem>? = null,
+    val episodes: Episodes? = null,
+    val genres: List<GenreRef>? = null
 )
 
 data class LoginBody(
