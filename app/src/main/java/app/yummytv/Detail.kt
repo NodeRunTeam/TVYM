@@ -310,7 +310,7 @@ private fun DetailContent(
                         )
                         a.rating.ratingValue()?.takeIf { it > 0.0 }
                             ?.let { RatingBadge(it, Modifier.align(Alignment.TopStart).padding(8.dp)) }
-                        (myList ?: MyLists.of(a.anime_id))?.let {
+                        (myList ?: MyLists.of(a.anime_id))?.takeIf { it in ListColors }?.let {
                             ListBadge(it, Modifier.align(Alignment.TopEnd).padding(8.dp), size = 32.dp)
                         }
                     }

@@ -9,6 +9,10 @@ import androidx.compose.runtime.SideEffect
 import kotlinx.coroutines.delay
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.Icons
@@ -127,6 +131,9 @@ class PlayerLayout(context: Context, private val customControls: Boolean) : Fram
     private var origCallback: Window.Callback? = null
 
     // ---------- запоминание места, где остановились (Kodik) ----------
+
+    /** Показать подсказку «Продолжаем с …» (рисует PlayerScreen, чтобы её не перекрывали другие Toast) */
+    var onResumeHint: ((String) -> Unit)? = null
 
     private var trackId = 0L
     private var resumeFrom = 0
@@ -294,7 +301,7 @@ class PlayerLayout(context: Context, private val customControls: Boolean) : Fram
         var link = url
         if (resumeFrom > 0) {
             link += (if (link.contains('?')) "&" else "?") + "start_from=" + resumeFrom
-            Toast.makeText(context, "Продолжаем с " + fmtTime(resumeFrom), Toast.LENGTH_SHORT).show()
+            onResumeHint?.invoke("Продолжаем с " + fmtTime(resumeFrom))
         }
 
         // Открываем плеер внутри страницы с адресом сайта — так, как это делает сам сайт
@@ -574,6 +581,15 @@ fun PlayerScreen(req: Screen.Player, loggedIn: Boolean, onClose: () -> Unit) {
         }
     }
 
+    // «Продолжаем с 12:34» — отдельная плашка, висит несколько секунд
+    var resumeHint by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(resumeHint) {
+        if (resumeHint != null) {
+            delay(8000)
+            resumeHint = null
+        }
+    }
+
     val phone = isCompact()
     LaunchedEffect(req.url) {
         Toast.makeText(
@@ -633,6 +649,7 @@ fun PlayerScreen(req: Screen.Player, loggedIn: Boolean, onClose: () -> Unit) {
             factory = { c ->
                 PlayerLayout(c, req.kodik).also {
                     it.onMenu = { showEps = true }
+                    it.onResumeHint = { t -> resumeHint = t }
                     it.onTouched = {
                         controls = true
                         touchTick++
@@ -643,6 +660,19 @@ fun PlayerScreen(req: Screen.Player, loggedIn: Boolean, onClose: () -> Unit) {
             },
             onRelease = { it.destroyWeb() }
         )
+        resumeHint?.let { t ->
+            androidx.compose.material3.Text(
+                t,
+                color = Color.White,
+                fontSize = 16.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 16.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                    .background(Color(0xCC000000))
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            )
+        }
         if (phone && controls) {
             // у пульта есть кнопки, у телефона — свои, полупрозрачные:
             // «назад» слева сверху, список серий справа сверху,
