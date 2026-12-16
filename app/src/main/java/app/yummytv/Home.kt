@@ -69,6 +69,7 @@ object Cache {
 
     val home = TtlCache<String, List<CardData>>(10 * 60 * 1000L)
     val top = TtlCache<String, List<CardData>>(30 * 60 * 1000L)
+    val schedule = TtlCache<String, List<CardData>>(10 * 60 * 1000L)
     val lists = TtlCache<Int, List<CardData>>(2 * 60 * 1000L)
     val details = TtlCache<String, AnimeDetail>(5 * 60 * 1000L)
     val genres = TtlCache<String, List<Genre>>(60 * 60 * 1000L)

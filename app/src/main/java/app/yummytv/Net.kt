@@ -81,6 +81,9 @@ interface YummyApi {
     @GET("profile/token")
     suspend fun refreshToken(): ObjResp<TokenData>
 
+    @GET("anime/schedule")
+    suspend fun schedule(): ListResp<ScheduleItem>
+
     @GET("users/{id}/lists/{list}")
     suspend fun userList(@Path("id") id: Long, @Path("list") list: Int): ListResp<AnimeCard>
 

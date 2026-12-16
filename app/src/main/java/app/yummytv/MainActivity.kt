@@ -5,6 +5,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.DisposableEffect
 import androidx.core.view.WindowInsetsControllerCompat
@@ -81,7 +82,7 @@ class MainActivity : ComponentActivity() {
 }
 
 enum class Tab {
-    Home, Catalog, Top, Account
+    Home, Catalog, Top, Schedule, Account
 }
 
 sealed interface Screen {
@@ -134,6 +135,7 @@ private fun TopBar(
         } else {
             NavPill("Каталог", tab == Tab.Catalog) { onTab(Tab.Catalog) }
             NavPill("Топ-100", tab == Tab.Top) { onTab(Tab.Top) }
+            NavPill("Расписание", tab == Tab.Schedule) { onTab(Tab.Schedule) }
             NavPill(if (randomBusy) "Ищу…" else "Случайное", false) { onRandom() }
             Spacer(Modifier.weight(1f))
             NavPill("Аккаунт", tab == Tab.Account) { onTab(Tab.Account) }
@@ -149,6 +151,7 @@ private fun BottomBar(tab: Tab, onTab: (Tab) -> Unit) {
         Triple(Tab.Home, "Главная", Icons.Default.Home),
         Triple(Tab.Catalog, "Каталог", Icons.Default.Search),
         Triple(Tab.Top, "Топ-100", Icons.Default.Star),
+        Triple(Tab.Schedule, "Расписание", Icons.Default.DateRange),
         Triple(Tab.Account, "Аккаунт", Icons.Default.Person)
     )
     Row(
@@ -353,6 +356,7 @@ fun App() {
                                 Tab.Home -> HomeScreen(open, homeState, loggedIn)
                                 Tab.Catalog -> CatalogScreen(open)
                                 Tab.Top -> TopScreen(open)
+                                Tab.Schedule -> ScheduleScreen(open)
                                 Tab.Account -> AccountScreen(
                                     loggedIn = loggedIn,
                                     sort = accountSort,
