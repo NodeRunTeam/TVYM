@@ -9,7 +9,6 @@ import androidx.compose.runtime.SideEffect
 import kotlinx.coroutines.delay
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
@@ -663,13 +662,13 @@ fun PlayerScreen(req: Screen.Player, loggedIn: Boolean, onClose: () -> Unit) {
         resumeHint?.let { t ->
             androidx.compose.material3.Text(
                 t,
-                color = Color.White,
+                color = androidx.compose.ui.graphics.Color.White,
                 fontSize = 16.sp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 16.dp)
                     .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                    .background(Color(0xCC000000))
+                    .background(androidx.compose.ui.graphics.Color(0xCC000000))
                     .padding(horizontal = 18.dp, vertical = 10.dp)
             )
         }
